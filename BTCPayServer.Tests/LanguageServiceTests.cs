@@ -5,7 +5,6 @@ using System.Linq;
 using System.Net;
 using System.Net.Http;
 using System.Text;
-using System.Threading;
 using System.Threading.Tasks;
 using BTCPayServer.Data;
 using BTCPayServer.Abstractions.Models;
@@ -23,36 +22,6 @@ namespace BTCPayServer.Tests
     [Collection(nameof(NonParallelizableCollectionDefinition))]
     public class LanguageServiceTests : UnitTestBase
     {
-        private class StubHttpClientFactory(HttpMessageHandler handler) : IHttpClientFactory
-        {
-            public HttpClient CreateClient(string name) => new(handler, false);
-        }
-
-        private class StubHttpMessageHandler : HttpMessageHandler
-        {
-            private readonly Dictionary<string, Func<HttpResponseMessage>> _responses = new();
-            public Dictionary<string, int> Calls { get; } = new();
-
-            public void Register(string url, Func<HttpResponseMessage> responseFactory)
-            {
-                _responses[url] = responseFactory;
-            }
-
-            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
-            {
-                var url = request.RequestUri!.ToString();
-                Calls[url] = Calls.TryGetValue(url, out var existing) ? existing + 1 : 1;
-
-                if (_responses.TryGetValue(url, out var responseFactory))
-                    return Task.FromResult(responseFactory());
-
-                return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound)
-                {
-                    Content = new StringContent("Not Found", Encoding.UTF8, "text/plain")
-                });
-            }
-        }
-
         public const int TestTimeout = TestUtils.TestTimeout;
         public LanguageServiceTests(ITestOutputHelper helper) : base(helper)
         {
@@ -62,7 +31,7 @@ namespace BTCPayServer.Tests
         [Trait("Unit", "Unit")]
         public async Task LanguagePackUpdateService_ParsesManifestEntries()
         {
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
             handler.Register(manifestUrl, () => new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -93,7 +62,7 @@ namespace BTCPayServer.Tests
                     "application/json")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             var languages = await service.GetManifestLanguages();
 
             Assert.Equal(2, languages.Length);
@@ -117,14 +86,14 @@ namespace BTCPayServer.Tests
         [Trait("Unit", "Unit")]
         public async Task LanguagePackUpdateService_PropagatesExceptionOnMalformedManifest()
         {
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
             handler.Register(manifestUrl, () => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("{ this is not: valid json", Encoding.UTF8, "application/json")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             await Assert.ThrowsAnyAsync<Exception>(() => service.GetManifestLanguages());
         }
 
@@ -132,14 +101,14 @@ namespace BTCPayServer.Tests
         [Trait("Unit", "Unit")]
         public async Task LanguagePackUpdateService_ThrowsOnMissingLanguagesKey()
         {
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
             handler.Register(manifestUrl, () => new HttpResponseMessage(HttpStatusCode.OK)
             {
                 Content = new StringContent("{ \"OtherField\": [] }", Encoding.UTF8, "application/json")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             await Assert.ThrowsAsync<InvalidOperationException>(() => service.GetManifestLanguages());
         }
 
@@ -147,7 +116,7 @@ namespace BTCPayServer.Tests
         [Trait("Unit", "Unit")]
         public async Task LanguagePackUpdateService_ThrowsArgumentExceptionForUnknownLanguage()
         {
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
             handler.Register(manifestUrl, () => new HttpResponseMessage(HttpStatusCode.OK)
             {
@@ -156,7 +125,7 @@ namespace BTCPayServer.Tests
                     Encoding.UTF8, "application/json")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             await Assert.ThrowsAsync<ArgumentException>(
                 () => service.FetchLanguagePackFromRepository("Klingon"));
         }
@@ -165,14 +134,14 @@ namespace BTCPayServer.Tests
         [Trait("Unit", "Unit")]
         public async Task LanguagePackUpdateService_ThrowsWhenManifestFails()
         {
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
             handler.Register(manifestUrl, () => new HttpResponseMessage(HttpStatusCode.InternalServerError)
             {
                 Content = new StringContent("error", Encoding.UTF8, "text/plain")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             await Assert.ThrowsAnyAsync<HttpRequestException>(() => service.GetManifestLanguages());
         }
 
@@ -183,7 +152,7 @@ namespace BTCPayServer.Tests
             const string body = "{\"Hello\":\"Bonjour\"}";
             var expectedSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(body)));
 
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
             var translationUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/translations/french.json";
 
@@ -209,7 +178,7 @@ namespace BTCPayServer.Tests
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             var (translationsJson, version) = await service.FetchLanguagePackFromRepository("French");
 
             Assert.Equal(expectedSha, version, ignoreCase: true);
@@ -222,7 +191,7 @@ namespace BTCPayServer.Tests
         {
             const string body = "{\"Hello\":\"Bonjour\"}";
 
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
             var translationUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/translations/french.json";
 
@@ -248,7 +217,7 @@ namespace BTCPayServer.Tests
                 Content = new StringContent(body, Encoding.UTF8, "application/json")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             var ex = await Assert.ThrowsAsync<InvalidOperationException>(
                 () => service.FetchLanguagePackFromRepository("French"));
             Assert.Contains("SHA-256 mismatch", ex.Message);
@@ -258,7 +227,7 @@ namespace BTCPayServer.Tests
         [Trait("Unit", "Unit")]
         public async Task LanguagePackUpdateService_UsesUpdateCacheUntilInvalidated()
         {
-            var handler = new StubHttpMessageHandler();
+            var handler = new TestHttpMessageHandler();
             var manifestUrl = "https://raw.githubusercontent.com/btcpayserver/btcpayserver-translator/main/manifest.json";
 
             handler.Register(manifestUrl, () => new HttpResponseMessage(HttpStatusCode.OK)
@@ -279,7 +248,7 @@ namespace BTCPayServer.Tests
                     "application/json")
             });
 
-            var service = new LanguagePackUpdateService(new StubHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
+            var service = new LanguagePackUpdateService(new TestHttpClientFactory(handler), new Microsoft.Extensions.Caching.Memory.MemoryCache(new Microsoft.Extensions.Caching.Memory.MemoryCacheOptions()));
             var outdatedMetadata = JObject.Parse("{ \"version\": \"sha-0\" }");
             var upToDateMetadata = JObject.Parse("{ \"version\": \"sha-1\" }");
 
